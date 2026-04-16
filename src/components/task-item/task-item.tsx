@@ -10,7 +10,8 @@ import {
   RenderCustomLabel,
   Task,
   TaskBarMoveAction,
-  RenderTask, ViewMode,
+  RenderTask,
+  ViewMode,
 } from "../../types";
 import { Bar } from "./bar";
 import { Milestone } from "./milestone";
@@ -53,12 +54,15 @@ export interface TaskItemProps
     action: TaskBarMoveAction,
     selectedTask: Task,
     clientX: number,
-    taskRootNode: Element,
+    taskRootNode: Element
   ) => void;
   onTooltipTask: (task: Task | null, element: Element | null) => void;
 
   renderCustomLabel?: RenderCustomLabel;
   viewMode: ViewMode;
+  showProgress?: boolean;
+  hideProjectProgress?: boolean;
+  progressColor?: string;
 }
 
 const TaskItemInner: React.FC<TaskItemProps> = props => {
@@ -98,7 +102,7 @@ const TaskItemInner: React.FC<TaskItemProps> = props => {
         onClick(task, event);
       }
     },
-    [onClick, task],
+    [onClick, task]
   );
 
   const handleDoubleClick = useCallback(() => {
@@ -123,7 +127,7 @@ const TaskItemInner: React.FC<TaskItemProps> = props => {
         onEventStart(action, task, clientX, taskRootNode);
       }
     },
-    [isDateChangeable, onEventStart, task, allowMoveTaskBar],
+    [isDateChangeable, onEventStart, task, allowMoveTaskBar]
   );
 
   const onLeftRelationTriggerMouseDown = useCallback(() => {
@@ -221,7 +225,6 @@ const TaskItemInner: React.FC<TaskItemProps> = props => {
           onLeftRelationTriggerMouseDown={onLeftRelationTriggerMouseDown}
           onRightRelationTriggerMouseDown={onRightRelationTriggerMouseDown}
           onTaskEventStart={onTaskEventStart}
-
         >
           {relationHandles}
         </Bar>
@@ -248,9 +251,15 @@ const TaskItemInner: React.FC<TaskItemProps> = props => {
   const onMouseDown = useCallback<MouseEventHandler>(
     event => {
       event.stopPropagation();
+      // Skip selection toggle on the 2nd mousedown of a double-click
+      // to prevent deselection. The dblclick handler calls selectTask()
+      // to guarantee the task is selected.
+      if (event.detail >= 2) {
+        return;
+      }
       onSelectTaskOnMouseDown(task.id, event);
     },
-    [onSelectTaskOnMouseDown, task],
+    [onSelectTaskOnMouseDown, task]
   );
 
   const onMouseEnter = useCallback<MouseEventHandler<SVGGElement>>(
@@ -258,13 +267,16 @@ const TaskItemInner: React.FC<TaskItemProps> = props => {
       event.stopPropagation();
       onTooltipTask(task, event.currentTarget);
     },
-    [onTooltipTask, task],
+    [onTooltipTask, task]
   );
 
-  const onMouseLeave = useCallback<MouseEventHandler>((event) => {
-    event.stopPropagation();
-    onTooltipTask(null, null);
-  }, [onTooltipTask]);
+  const onMouseLeave = useCallback<MouseEventHandler>(
+    event => {
+      event.stopPropagation();
+      onTooltipTask(null, null);
+    },
+    [onTooltipTask]
+  );
 
   return (
     <g
@@ -297,18 +309,20 @@ const TaskItemInner: React.FC<TaskItemProps> = props => {
           taskYOffset,
           movingAction,
           viewMode,
-          rtl,
+          rtl
         )
       ) : (
         <TaskResponsiveLabel
           x1={x1}
           width={width}
-          taskHeight={taskHeight}
+          taskHeight={task.type === "project" ? taskHalfHeight : taskHeight}
           arrowIndent={arrowIndent}
           rtl={rtl}
           label={task.name}
           taskYOffset={taskYOffset}
           viewMode={viewMode}
+          alwaysOutline={task.type === "project"}
+          forceOutside={props.showProgress && width > 40}
         />
       )}
     </g>

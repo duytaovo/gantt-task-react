@@ -15,6 +15,43 @@ import {
   TaskId,
 } from "./common-types";
 
+export type GanttDrawerData =
+  | {
+      type: "task";
+      task: Task;
+    }
+  | {
+      type: "arrow";
+      taskFrom: Task;
+      taskTo: Task;
+    };
+
+export type RenderDrawerContent = (
+  data: GanttDrawerData,
+  goToTask: (taskId: string) => void
+) => ReactNode;
+
+export interface GanttDrawerProps {
+  /**
+   * Enable the drawer panel on task/arrow click
+   */
+  enableDrawer?: boolean;
+  /**
+   * Width of the drawer panel in pixels. Defaults to 360.
+   */
+  drawerWidth?: number;
+  /**
+   * Render function for custom drawer content
+   */
+  renderDrawerContent?: RenderDrawerContent;
+  /**
+   * When set (or changed), the drawer will open and display the details of the
+   * task with this id. Requires `enableDrawer: true`.
+   * Set to `undefined` or change to a new id to control the drawer imperatively.
+   */
+  openDrawerTaskId?: string;
+}
+
 export type RenderTopHeader = (
   date: Date,
   viewMode: ViewMode,
@@ -205,6 +242,11 @@ export interface GanttTaskListProps {
   canResizeColumns?: boolean;
 
   /**
+   * Show column visibility toggle button in the header
+   */
+  canToggleColumns?: boolean;
+
+  /**
    *  Custom icons
    */
   icons?: Partial<GanttRenderIconsProps>;
@@ -225,9 +267,34 @@ export interface GanttTaskListProps {
   onResizeColumn?: OnResizeColumn;
 
   /**
+   * Callback when column visibility is toggled
+   */
+  onColumnVisibilityChange?: OnColumnVisibilityChange;
+
+  /**
    * Render bottom table content
    */
   tableBottom?: TableRenderBottomProps;
+
+  /**
+   * Invokes on single click on a task list row. Receives the task data.
+   */
+  onClickTaskRow?: (task: RenderTask) => void;
+
+  /**
+   * Invokes on double click on a task list row. Receives the task data.
+   */
+  onDoubleClickTaskRow?: (task: RenderTask) => void;
+
+  /**
+   * Callback when a cell value is committed via inline editing.
+   * Return a promise that resolves to the updated task, or void.
+   */
+  onTaskInlineEdit?: (
+    task: RenderTask,
+    columnId: string,
+    newValue: unknown
+  ) => void | Promise<void>;
 }
 
 export interface TableRenderBottomProps {
@@ -263,9 +330,19 @@ export interface GanttTaskBarProps extends GanttTaskBarActions {
   TooltipContent?: ComponentType<{ task: Task }>;
 
   /**
+   * Context menu options for right-click on the gantt chart area
+   */
+  taskGanttContextMenuOption?: ContextMenuOptionType[];
+
+  /**
    * Invokes on double-click on the relation arrow between tasks
    */
   onArrowDoubleClick?: OnArrowDoubleClick;
+
+  /**
+   * Invokes on click on the relation arrow between tasks
+   */
+  onArrowClick?: (taskFrom: Task, taskTo: Task) => void;
 
   /**
    * Invokes on bar double click.
@@ -303,8 +380,7 @@ export interface GanttProps {
   /**
    * Language
    */
-  language?:string  
-  
+  language?: string;
 
   /**
    * Theme
@@ -418,6 +494,11 @@ export interface GanttProps {
   onWheel?: (wheelEvent: WheelEvent) => void;
 
   /**
+   * Invokes when user right-clicks a row in the task list. Receives the full `task` object of the clicked row.
+   */
+  onRowContextMenu?: (task: RenderTask) => void;
+
+  /**
    * Recount descedents of a group task when moving
    */
   isMoveChildsWithParent?: boolean;
@@ -436,6 +517,60 @@ export interface GanttProps {
    * Move dates of tasks to working days during change
    */
   isAdjustToWorkingDates?: boolean;
+  /**
+   * Force row height (in pixels) for each single row. If not provided theme distances.rowHeight is used.
+   */
+  rowHeight?: number;
+  /**
+   * Show vertical line for current day on the chart
+   */
+  showTodayLine?: boolean;
+  /**
+   * Show vertical line for a custom 'data date' on the chart
+   */
+  showDataDateLine?: boolean;
+  /**
+   * Custom date to render as data date line when `showDataDateLine` is true
+   */
+  dataDate?: Date | null;
+  /**
+   * Color used for the today line, pin and label. If not provided, theme calendarTodayColor is used.
+   */
+  todayColor?: string;
+  /**
+   * Color used for the data date line, pin and label. If not provided, theme calendarTodayColor is used.
+   */
+  dataDateColor?: string;
+  /**
+   * Label text for the today marker. Defaults to "Today".
+   */
+  todayLabel?: string;
+  /**
+   * Label text for the data date marker. Defaults to "Data Date".
+   */
+  dataDateLabel?: string;
+  /**
+   * Show/hide progress bar on task bars. Defaults to true.
+   */
+  showProgress?: boolean;
+  /**
+   * Hide the progress bar specifically on project type task bars. Defaults to false.
+   */
+  hideProjectProgress?: boolean;
+  /**
+   * Custom color for progress bars. If not provided, theme progress colors are used.
+   */
+  progressColor?: string;
+  /**
+   * When set (or changed), the gantt will scroll to reveal and select this task.
+   * Set to a task id to scroll both horizontally and vertically to that task.
+   */
+  scrollToTaskId?: TaskId;
+
+  /**
+   * Drawer panel options for task/arrow click
+   */
+  drawer?: GanttDrawerProps;
 }
 
 export interface GanttTaskBarActions {
@@ -457,10 +592,46 @@ export type ColumnData = {
   isShowTaskNumbers: boolean;
   onExpanderClick: (task: Task) => void;
   task: RenderTask;
+  /**
+   * Whether this cell is currently in inline-edit mode.
+   */
+  isEditing?: boolean;
+  /**
+   * Call to enter inline-edit mode for this column/cell.
+   */
+  onStartEdit?: () => void;
+  /**
+   * Commit the edited value. `value` is the new raw value for the column.
+   */
+  onCommitEdit?: (value: unknown) => void;
+  /**
+   * Cancel inline editing and revert to display mode.
+   */
+  onCancelEdit?: () => void;
 };
 
 export type ColumnProps = {
   data: ColumnData;
+};
+
+/**
+ * The type of inline editor to render when no custom `editComponent` is provided.
+ * - `"text"` – a plain text input (default)
+ * - `"date"` – a date input (`<input type="date">`)
+ * - `"number"` – a numeric input
+ * - `"select"` – a `<select>` dropdown (provide `editOptions`)
+ */
+export type ColumnEditType = "text" | "date" | "number" | "select";
+
+export type EditColumnProps = {
+  /** Current column data (task, etc.) */
+  data: ColumnData;
+  /** Current raw value of the cell */
+  value: unknown;
+  /** Called with the new value when editing is finished */
+  onCommit: (value: unknown) => void;
+  /** Called to cancel editing */
+  onCancel: () => void;
 };
 
 export type Column = {
@@ -469,12 +640,48 @@ export type Column = {
   width: number;
   title?: ReactNode;
   canResize?: boolean;
+  /**
+   * Pin column to the left or right side of the table.
+   * Pinned columns stay visible while scrolling horizontally.
+   */
+  pinned?: "left" | "right";
+  /**
+   * Hide this column from the table. Defaults to false.
+   */
+  hidden?: boolean;
+  /**
+   * Enable inline editing for this column. Defaults to false.
+   */
+  editable?: boolean;
+  /**
+   * The built-in editor type. Defaults to `"text"`.
+   */
+  editType?: ColumnEditType;
+  /**
+   * Options for the `"select"` edit type.
+   */
+  editOptions?: { value: string; label: string }[];
+  /**
+   * Custom edit component. When provided it replaces the built-in editor.
+   */
+  editComponent?: ComponentType<EditColumnProps>;
+  /**
+   * Resolve the raw value from the task for this column.
+   * Used by the built-in editor and passed to custom `editComponent`.
+   * Falls back to `task.payload?.[column.id]` then `(task as any)[column.id]`.
+   */
+  getValueFromTask?: (task: RenderTask) => unknown;
 };
 
 export type OnResizeColumn = (
   nextColumns: readonly Column[],
   columnIndex: number,
   deltaWidth: number
+) => void;
+
+export type OnColumnVisibilityChange = (
+  columnId: string,
+  hidden: boolean
 ) => void;
 export type ChangeAction =
   | {
@@ -668,8 +875,14 @@ export type ContextMenuOptionType = {
    * @param meta Metadata for checking
    */
   checkIsAvailable?: (meta: CheckIsAvailableMetaType) => void;
+  /**
+   * Optional flag to render the option as disabled (not clickable)
+   */
+  disabled?: boolean;
   label: ReactNode;
   icon?: ReactNode;
+  /** Optional nested submenu options. If present this option will render a nested submenu when hovered. */
+  children?: ContextMenuOptionType[];
 };
 
 export type CheckTaskIdExistsAtLevel = (

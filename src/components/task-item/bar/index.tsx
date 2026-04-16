@@ -39,6 +39,9 @@ export const Bar: React.FC<BarProps> = props => {
     x2,
     movingAction,
     ganttRelationEvent,
+    showProgress = true,
+    hideProjectProgress = false,
+    progressColor,
   } = props;
   const isSmallWidth = useMemo(() => width < 30, [width]);
   const handleHeight = useMemo(() => taskHeight - 2, [taskHeight]);
@@ -113,6 +116,8 @@ export const Bar: React.FC<BarProps> = props => {
           isCritical={isCritical}
           hasChildren={hasChildren}
           startMoveFullTask={startMoveFullTask}
+          showProgress={hideProjectProgress ? false : showProgress}
+          progressColor={progressColor}
         />
       );
     } else {
@@ -126,11 +131,14 @@ export const Bar: React.FC<BarProps> = props => {
           height={taskHeight}
           progressX={progressX}
           progressWidth={progressWidth}
+          progress={task.progress}
           barCornerRadius={barCornerRadius}
           isSelected={isSelected}
           isCritical={isCritical}
           hasChildren={hasChildren}
           startMoveFullTask={startMoveFullTask}
+          showProgress={showProgress}
+          progressColor={progressColor}
         />
       );
     }
@@ -196,7 +204,7 @@ export const Bar: React.FC<BarProps> = props => {
 
       {relationHandles}
 
-      {false && isProgressChangeable(task) && (
+      {isProgressChangeable(task) && (
         <BarProgressHandle
           className={`${styles.barHandle} ${isMovingProgress ? styles.barHandleImportantVisible : ""} ${isSmallWidth || isMovingDate || isRelationDrawMode ? styles.barHandleImportantHidden : ""}`}
           taskId={task.id}

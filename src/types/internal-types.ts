@@ -65,7 +65,7 @@ export type TaskComparisonDatesCoordinates = {
    * Height of the comparison task
    */
   height: number;
-}
+};
 
 export type TaskCoordinates = {
   /**
@@ -239,19 +239,31 @@ export type TaskListTableRowProps = {
   isSelected: boolean;
   isShowTaskNumbers: boolean;
   onClick: (task: RenderTask) => void;
+  onDoubleClick?: (task: RenderTask) => void;
   onExpanderClick: (task: Task) => void;
   scrollToTask: (task: Task) => void;
   selectTaskOnMouseDown: (taskId: string, event: MouseEvent) => void;
   style?: CSSProperties;
   task: RenderTask;
+  /**
+   * Callback when a cell value is committed via inline editing.
+   */
+  onTaskInlineEdit?: (
+    task: RenderTask,
+    columnId: string,
+    newValue: unknown
+  ) => void;
 };
 
 export interface TaskListHeaderProps {
   headerHeight: number;
   columns: readonly Column[];
+  allColumns: readonly Column[];
   canMoveTasks: boolean;
   canResizeColumns: boolean;
+  canToggleColumns: boolean;
   onColumnResizeStart: (columnIndex: number, clientX: number) => void;
+  onColumnVisibilityChange?: (columnId: string, hidden: boolean) => void;
 }
 
 export type MinAndMaxChildsOfTask = [

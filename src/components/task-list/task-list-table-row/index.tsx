@@ -1,10 +1,16 @@
-import type { MouseEvent } from "react";
-import { forwardRef, memo, useCallback, useMemo } from "react";
+import type { CSSProperties, MouseEvent } from "react";
+import { forwardRef, memo, useCallback, useMemo, useState } from "react";
 
-import { ColumnData, Task, TaskListTableRowProps } from "../../../types";
+import {
+  Column,
+  ColumnData,
+  Task,
+  TaskListTableRowProps,
+} from "../../../types";
 
 import styles from "./task-list-table-row.module.css";
 import { DragIndicatorIcon } from "../../icons/drag-indicator-icon";
+import { InlineEditCell } from "./inline-edit-cell";
 
 const TaskListTableRowInner = forwardRef<HTMLDivElement, TaskListTableRowProps>(
   (props, ref) => {
@@ -30,6 +36,7 @@ const TaskListTableRowInner = forwardRef<HTMLDivElement, TaskListTableRowProps>(
       isDragging,
       isShowTaskNumbers,
       onClick,
+      onDoubleClick,
       onExpanderClick,
       scrollToTask,
       selectTaskOnMouseDown,
@@ -38,8 +45,12 @@ const TaskListTableRowInner = forwardRef<HTMLDivElement, TaskListTableRowProps>(
       moveHandleProps,
       isOverlay,
       moveOverPosition,
+      onTaskInlineEdit,
     } = props;
     const { id, comparisonLevel = 1 } = task;
+
+    // Track which column id is currently being edited in this row
+    const [editingColumnId, setEditingColumnId] = useState<string | null>(null);
 
     const onRootMouseDown = useCallback(
       (event: MouseEvent) => {
@@ -52,12 +63,31 @@ const TaskListTableRowInner = forwardRef<HTMLDivElement, TaskListTableRowProps>(
           scrollToTask(task);
         }
 
+        // detail >= 2 means this is a rapid re-click (e.g. 2nd mousedown
+        // of a double-click). Skip toggle to prevent deselection before
+        // the dblclick handler fires. The dblclick handler calls selectTask()
+        // to guarantee the task is selected.
+        if (event.detail >= 2) {
+          return;
+        }
+
         selectTaskOnMouseDown(task.id, event);
+
         if (onClick) {
           onClick(task);
         }
       },
       [onClick, scrollToTask, selectTaskOnMouseDown, task]
+    );
+
+    const onRootDoubleClick = useCallback(
+      (event: MouseEvent) => {
+        if (onDoubleClick) {
+          event.preventDefault();
+          onDoubleClick(task);
+        }
+      },
+      [onDoubleClick, task]
     );
 
     const onContextMenu = useCallback(
@@ -154,11 +184,52 @@ const TaskListTableRowInner = forwardRef<HTMLDivElement, TaskListTableRowProps>(
       return classNames.join(" ");
     }, [isCut, moveOverPosition, isOverlay, isDragging]);
 
+    // Compute sticky offsets for pinned columns
+    const pinnedStyles = useMemo(() => {
+      const result: Record<number, CSSProperties> = {};
+      // Left pinned: accumulate from left
+      let leftOffset = 0;
+      if (
+        moveHandleProps ||
+        (!isOverlay &&
+          task.type !== "project" &&
+          task.id !== "no-project-asigned")
+      ) {
+        leftOffset = 24; // drag handle column width
+      }
+      for (let i = 0; i < columns.length; i++) {
+        if (columns[i].pinned === "left") {
+          result[i] = {
+            position: "sticky",
+            left: leftOffset,
+            zIndex: 1,
+            backgroundColor: "inherit",
+          };
+          leftOffset += columns[i].width;
+        }
+      }
+      // Right pinned: accumulate from right
+      let rightOffset = 0;
+      for (let i = columns.length - 1; i >= 0; i--) {
+        if (columns[i].pinned === "right") {
+          result[i] = {
+            position: "sticky",
+            right: rightOffset,
+            zIndex: 1,
+            backgroundColor: "inherit",
+          };
+          rightOffset += columns[i].width;
+        }
+      }
+      return result;
+    }, [columns, moveHandleProps, isOverlay, task.type, task.id]);
+
     return (
       <div
         ref={ref}
         className={rowClassName}
         onMouseDown={onRootMouseDown}
+        onDoubleClick={onRootDoubleClick}
         style={{
           height: fullRowHeight,
           backgroundColor: backgroundColor,
@@ -179,17 +250,105 @@ const TaskListTableRowInner = forwardRef<HTMLDivElement, TaskListTableRowProps>(
           </div>
         )}
 
-        {columns.map(({ id, component: Component, width }, index) => {
+        {columns.map((col, index) => {
+          const { id: colId, component: Component, width } = col;
+          const isEditingCell = editingColumnId === colId;
+
+          // Resolve current cell value for inline editing
+          const resolveValue = (c: Column) => {
+            const t = columnData.task;
+            // 1. Custom resolver takes priority
+            if (c.getValueFromTask) return c.getValueFromTask(t);
+            // 2. Check payload (custom fields stored on the task)
+            if (t.type !== "empty" && t.payload) {
+              if (c.id in t.payload) return t.payload[c.id];
+            }
+            // 3. Direct property on the task object (e.g. name, start, end, progress)
+            if (c.id in t) return (t as any)[c.id];
+            // 4. Try common aliases: e.g. "startDate" -> "start", "finishDate" -> "end"
+            if (t.type !== "empty") {
+              const task = t as Task;
+              const aliasMap: Record<string, unknown> = {
+                startDate: task.start,
+                finishDate: task.end,
+                endDate: task.end,
+                duration:
+                  task.end && task.start
+                    ? Math.round(
+                        (task.end.getTime() - task.start.getTime()) /
+                          (1000 * 60 * 60 * 24)
+                      )
+                    : undefined,
+              };
+              if (c.id in aliasMap) return aliasMap[c.id];
+            }
+            return undefined;
+          };
+
+          const handleStartEdit = () => {
+            if (col.editable && onTaskInlineEdit) {
+              setEditingColumnId(colId);
+            }
+          };
+
+          const handleCommitEdit = (newValue: unknown) => {
+            setEditingColumnId(null);
+            if (onTaskInlineEdit) {
+              onTaskInlineEdit(task, colId, newValue);
+            }
+          };
+
+          const handleCancelEdit = () => {
+            setEditingColumnId(null);
+          };
+
+          // Build column data with editing callbacks
+          const cellColumnData: ColumnData = {
+            ...columnData,
+            isEditing: isEditingCell,
+            onStartEdit: handleStartEdit,
+            onCommitEdit: handleCommitEdit,
+            onCancelEdit: handleCancelEdit,
+          };
+
           return (
             <div
               className={styles.taskListCell}
               style={{
                 minWidth: width,
                 maxWidth: width,
+                ...pinnedStyles[index],
               }}
-              key={`${id}-${index}`}
+              key={`${colId}-${index}`}
+              onDoubleClick={
+                col.editable && onTaskInlineEdit && !isEditingCell
+                  ? e => {
+                      e.stopPropagation();
+                      handleStartEdit();
+                    }
+                  : undefined
+              }
             >
-              <Component data={columnData} />
+              {isEditingCell ? (
+                col.editComponent ? (
+                  <col.editComponent
+                    data={cellColumnData}
+                    value={resolveValue(col)}
+                    onCommit={handleCommitEdit}
+                    onCancel={handleCancelEdit}
+                  />
+                ) : (
+                  <InlineEditCell
+                    value={resolveValue(col)}
+                    editType={col.editType}
+                    editOptions={col.editOptions}
+                    onCommit={handleCommitEdit}
+                    onCancel={handleCancelEdit}
+                  />
+                )
+              ) : (
+                <Component data={cellColumnData} />
+              )}
             </div>
           );
         })}

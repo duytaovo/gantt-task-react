@@ -1,5 +1,5 @@
 import type { MouseEvent, RefObject } from "react";
-import React, { memo, useCallback } from "react";
+import React, { memo, useCallback, useMemo } from "react";
 
 import {
   AllowReorderTask,
@@ -10,6 +10,7 @@ import {
   Distances,
   GanttRenderIconsProps,
   MapTaskToNestedIndex,
+  OnColumnVisibilityChange,
   OnResizeColumn,
   Task,
   TaskListTableRowProps,
@@ -27,6 +28,8 @@ import { checkHasChildren } from "../../helpers/check-has-children";
 
 export type TaskListProps = {
   ganttRef: RefObject<HTMLDivElement>;
+  /** Ref to the horizontal scroll wrapper (used for containing popups) */
+  taskListHorizontalScrollRef?: RefObject<HTMLDivElement>;
   allowReorderTask?: AllowReorderTask;
   canReorderTasks?: boolean;
   canResizeColumns?: boolean;
@@ -55,6 +58,7 @@ export type TaskListProps = {
   isShowTaskNumbers?: boolean;
   mapTaskToNestedIndex: MapTaskToNestedIndex;
   onClick?: (task: RenderTask) => void;
+  onDoubleClick?: (task: RenderTask) => void;
   onExpanderClick: (task: Task) => void;
   scrollToBottomStep: () => void;
   scrollToTask: (task: Task) => void;
@@ -65,7 +69,14 @@ export type TaskListProps = {
   taskListRef: RefObject<HTMLDivElement>;
   tasks: readonly RenderTask[];
   onResizeColumn?: OnResizeColumn;
+  canToggleColumns?: boolean;
+  onColumnVisibilityChange?: OnColumnVisibilityChange;
   tableBottom?: TableRenderBottomProps;
+  onTaskInlineEdit?: (
+    task: RenderTask,
+    columnId: string,
+    newValue: unknown
+  ) => void;
 };
 
 const TaskListInner: React.FC<TaskListProps> = ({
@@ -93,20 +104,25 @@ const TaskListInner: React.FC<TaskListProps> = ({
   mapTaskToNestedIndex,
   onExpanderClick,
   onClick,
+  onDoubleClick,
   scrollToTask,
   selectTaskOnMouseDown,
   selectedIdsMirror,
   ganttRef,
   taskListContainerRef,
+  taskListHorizontalScrollRef,
   taskListRef,
   tasks,
   onResizeColumn,
   canReorderTasks,
+  canToggleColumns,
+  onColumnVisibilityChange,
   tableBottom,
+  onTaskInlineEdit,
 }) => {
   // Manage the column and list table resizing
   const [
-    columns,
+    allColumns,
     taskListWidth,
     tableWidth,
     onTableResizeStart,
@@ -116,6 +132,12 @@ const TaskListInner: React.FC<TaskListProps> = ({
     canReorderTasks,
     onResizeColumn,
     ganttRef
+  );
+
+  // Filter out hidden columns for rendering
+  const columns = useMemo(
+    () => allColumns.filter(col => !col.hidden),
+    [allColumns]
   );
 
   const renderedIndexes = useOptimizedList(
@@ -160,11 +182,13 @@ const TaskListInner: React.FC<TaskListProps> = ({
         isSelected: selectedIdsMirror[id],
         isShowTaskNumbers: isShowTaskNumbers,
         onClick: onClick,
+        onDoubleClick: onDoubleClick,
         onExpanderClick: onExpanderClick,
         scrollToTask: scrollToTask,
         selectTaskOnMouseDown: selectTaskOnMouseDown,
         task: task,
         depth: depth,
+        onTaskInlineEdit: onTaskInlineEdit,
       } as TaskListTableRowProps;
     },
     [
@@ -184,10 +208,12 @@ const TaskListInner: React.FC<TaskListProps> = ({
       isShowTaskNumbers,
       mapTaskToNestedIndex,
       onClick,
+      onDoubleClick,
       onExpanderClick,
       scrollToTask,
       selectTaskOnMouseDown,
       selectedIdsMirror,
+      onTaskInlineEdit,
     ]
   );
 
@@ -198,6 +224,7 @@ const TaskListInner: React.FC<TaskListProps> = ({
   return (
     <div className={styles.taskListRoot} ref={taskListRef}>
       <div
+        ref={taskListHorizontalScrollRef}
         className={styles.taskListHorizontalScroll}
         style={{
           width: tableWidth,
@@ -207,7 +234,10 @@ const TaskListInner: React.FC<TaskListProps> = ({
           canMoveTasks={canReorderTasks}
           headerHeight={distances.headerHeight}
           columns={columns}
+          allColumns={allColumns}
+          canToggleColumns={!!canToggleColumns}
           onColumnResizeStart={onColumnResizeStart}
+          onColumnVisibilityChange={onColumnVisibilityChange}
           canResizeColumns={canResizeColumns}
         />
 

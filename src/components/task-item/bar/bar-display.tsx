@@ -1,4 +1,4 @@
-import React, { CSSProperties } from "react";
+import React, { CSSProperties, useMemo } from "react";
 
 import style from "./bar.module.css";
 import { TaskId } from "../../../types";
@@ -12,92 +12,102 @@ type BarDisplayProps = {
   progressWidth: number;
   /* progress start point */
   progressX: number;
+  progress: number;
   startMoveFullTask: (clientX: number) => void;
   taskId: TaskId;
   width: number;
   x: number;
   y: number;
   customStyle?: CSSProperties;
+  showProgress?: boolean;
+  progressColor?: string;
 };
 
 export const BarDisplay: React.FC<BarDisplayProps> = ({
   taskId,
   barCornerRadius,
-  // isCritical,
-  // isSelected,
-  // hasChildren,
+  isCritical,
+  isSelected,
+  hasChildren,
   height,
   progressWidth,
   progressX,
+  progress,
   startMoveFullTask,
   width,
   x,
   y,
   customStyle,
+  showProgress = true,
+  progressColor,
 }) => {
-  // const processColor = useMemo(() => {
-  //   if (isCritical) {
-  //     if (hasChildren) {
-  //       if (isSelected) {
-  //         return "var(--gantt-group-progress-selected-critical-color)";
-  //       }
+  const processColor = useMemo(() => {
+    if (progressColor) {
+      return progressColor;
+    }
 
-  //       return "var(--gantt-group-progress-critical-color)";
-  //     }
+    if (isCritical) {
+      if (hasChildren) {
+        if (isSelected) {
+          return "var(--gantt-group-progress-selected-critical-color)";
+        }
 
-  //     if (isSelected) {
-  //       return "var(--gantt-bar-progress-selected-critical-color)";
-  //     }
+        return "var(--gantt-group-progress-critical-color)";
+      }
 
-  //     return "var(--gantt-bar-progress-critical-color)";
-  //   }
+      if (isSelected) {
+        return "var(--gantt-bar-progress-selected-critical-color)";
+      }
 
-  //   if (hasChildren) {
-  //     if (isSelected) {
-  //       return "var(--gantt-group-progress-selected-color)";
-  //     }
+      return "var(--gantt-bar-progress-critical-color)";
+    }
 
-  //     return "var(--gantt-group-progress-color)";
-  //   }
+    if (hasChildren) {
+      if (isSelected) {
+        return "var(--gantt-group-progress-selected-color)";
+      }
 
-  //   if (isSelected) {
-  //     return "var(--gantt-bar-progress-selected-color)";
-  //   }
+      return "var(--gantt-group-progress-color)";
+    }
 
-  //   return "var(--gantt-bar-progress-color)";
-  // }, [isSelected, isCritical, hasChildren]);
+    if (isSelected) {
+      return "var(--gantt-bar-progress-selected-color)";
+    }
 
-  // const barColor = useMemo(() => {
-  //   if (isCritical) {
-  //     if (hasChildren) {
-  //       if (isSelected) {
-  //         return "var(--gantt-group-background-selected-critical-color)";
-  //       }
+    return "var(--gantt-bar-progress-color)";
+  }, [isSelected, isCritical, hasChildren, progressColor]);
 
-  //       return "var(--gantt-group-background-critical-color)";
-  //     }
+  const barColor = useMemo(() => {
+    if (isCritical) {
+      if (hasChildren) {
+        if (isSelected) {
+          return "var(--gantt-group-background-selected-critical-color)";
+        }
 
-  //     if (isSelected) {
-  //       return "var(--gantt-bar-background-selected-critical-color)";
-  //     }
+        return "var(--gantt-group-background-critical-color)";
+      }
 
-  //     return "var(--gantt-bar-background-critical-color)";
-  //   }
+      if (isSelected) {
+        return "var(--gantt-bar-background-selected-critical-color)";
+      }
 
-  //   if (hasChildren) {
-  //     if (isSelected) {
-  //       return "var(--gantt-group-background-selected-color)";
-  //     }
+      return "var(--gantt-bar-background-critical-color)";
+    }
 
-  //     return "var(--gantt-group-background-color)";
-  //   }
+    if (hasChildren) {
+      if (isSelected) {
+        return "var(--gantt-group-background-selected-color)";
+      }
 
-  //   if (isSelected) {
-  //     return "var(--gantt-bar-background-selected-color)";
-  //   }
+      return "var(--gantt-group-background-color)";
+    }
 
-  //   return "var(--gantt-bar-background-color)";
-  // }, [isSelected, isCritical, hasChildren]);
+    if (isSelected) {
+      return "var(--gantt-bar-background-selected-color)";
+    }
+
+    return "var(--gantt-bar-background-color)";
+  }, [isSelected, isCritical, hasChildren]);
 
   return (
     <g
@@ -122,24 +132,35 @@ export const BarDisplay: React.FC<BarDisplayProps> = ({
         height={height}
         ry={barCornerRadius}
         rx={barCornerRadius}
-        fill={"unset"}
+        fill={barColor}
         className={style.barBackground}
-        // style={{
-        //   fill: barColor,
-        // }}
       />
-      <rect
-        x={progressX}
-        width={progressWidth}
-        y={y}
-        height={height}
-        ry={barCornerRadius}
-        rx={barCornerRadius}
-        fill={"unset"}
-        // style={{
-        //   fill: processColor,
-        // }}
-      />
+      {showProgress && (
+        <rect
+          x={progressX}
+          width={progressWidth}
+          y={y}
+          height={height}
+          ry={barCornerRadius}
+          rx={barCornerRadius}
+          fill={processColor}
+        />
+      )}
+      {showProgress && width > 40 && (
+        <text
+          x={x + width / 2}
+          y={y + height / 2}
+          dominantBaseline="central"
+          textAnchor="middle"
+          fill="#fff"
+          fontSize={11}
+          fontWeight={600}
+          pointerEvents="none"
+          style={{ userSelect: "none" }}
+        >
+          {Math.round(progress)}%
+        </text>
+      )}
     </g>
   );
 };

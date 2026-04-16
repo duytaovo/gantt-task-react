@@ -5,15 +5,17 @@ import React, {
   useRef,
   useState,
 } from "react";
-import "../../i18n"; 
+import "../../i18n";
 import { refreshDB, saveMoveToDB } from "../../helpers/move-helper";
 import {
   ChangeAction,
   CheckTaskIdExistsAtLevel,
   ContextMenuOptionType,
+  ContextMenuType,
   DateSetup,
   Dependency,
   GanttProps,
+  GanttDrawerData,
   GanttTaskBarProps,
   GanttTaskListProps,
   OnChangeTasksAction,
@@ -87,6 +89,7 @@ import { GanttLocaleProvider } from "../gantt-locale";
 import { GANTT_EN_LOCALE } from "../../locales";
 import { mergeDeepObj } from "../../helpers/obj-helper";
 import { GanttLoader } from "../gantt-loader";
+import { GanttDrawer } from "../other/gantt-drawer";
 
 export const Gantt: React.FC<GanttProps> = props => {
   const {
@@ -115,6 +118,8 @@ export const Gantt: React.FC<GanttProps> = props => {
     onAddTaskAction,
     onEditTaskAction,
     onSelectTaskIds,
+    // Invoked when user right-clicks a row in the task list
+    onRowContextMenu,
     onWheel,
 
     roundEndDate: clientRoundEndDate = defaultRoundEndDate,
@@ -125,14 +130,44 @@ export const Gantt: React.FC<GanttProps> = props => {
     viewMode = ViewMode.Day,
     locale: clientLocale,
     language,
+    rowHeight,
+    showTodayLine = true,
+    showDataDateLine = false,
+    dataDate = null,
+    todayColor,
+    dataDateColor,
+    todayLabel = "Today",
+    dataDateLabel = "Data Date",
+    showProgress = true,
+    hideProjectProgress = false,
+    progressColor,
+    scrollToTaskId,
+    drawer: drawerProps,
   } = props;
   const ganttSVGRef = useRef<SVGSVGElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const taskListRef = useRef<HTMLDivElement>(null);
+  const taskListHorizontalScrollRef = useRef<HTMLDivElement>(null);
   const locale = useMemo(() => clientLocale ?? GANTT_EN_LOCALE, [clientLocale]);
   const theme = useMemo(() => buildGanttTheme(clientTheme), [clientTheme]);
-  const { distances, dateFormats, rtl } = theme;
+  const { dateFormats, rtl } = theme;
+  const distances = useMemo(
+    () => ({
+      ...theme.distances,
+      rowHeight: rowHeight ?? theme.distances.rowHeight,
+    }),
+    [theme, rowHeight]
+  );
   const [waitCommitTasks, setWaitCommitTasks] = useState(false);
+
+  const enableDrawer = drawerProps?.enableDrawer ?? false;
+  const drawerWidth = drawerProps?.drawerWidth ?? 360;
+  const renderDrawerContent = drawerProps?.renderDrawerContent;
+  const openDrawerTaskId = drawerProps?.openDrawerTaskId;
+
+  const [drawerData, setDrawerData] = useState<GanttDrawerData | null>(null);
+  const [activeArrowKey, setActiveArrowKey] = useState<string | null>(null);
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
 
   const taskBar = useMemo(() => {
     return mergeDeepObj(
@@ -199,9 +234,33 @@ export const Gantt: React.FC<GanttProps> = props => {
     [...clientTasks].sort(sortTasks)
   );
 
+  const [containerHeight, setContainerHeight] = useState<number | undefined>(
+    undefined
+  );
+
   useEffect(() => {
     setSortedTasks([...clientTasks].sort(sortTasks));
   }, [clientTasks]);
+
+  // Track container height changes for responsive behavior
+  useEffect(() => {
+    if (!wrapperRef.current) {
+      return () => {};
+    }
+
+    const resizeObserver = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        const { height } = entry.contentRect;
+        setContainerHeight(height);
+      }
+    });
+
+    resizeObserver.observe(wrapperRef.current);
+
+    return () => {
+      resizeObserver.disconnect();
+    };
+  }, []);
 
   const [childTasksMap, rootTasksMap] = useMemo(
     () => getChildsAndRoots(sortedTasks, null),
@@ -302,13 +361,26 @@ export const Gantt: React.FC<GanttProps> = props => {
     [maxLevelLength, fullRowHeight, taskList?.tableBottom?.height]
   );
 
-  const ganttHeight = useMemo(
-    () =>
-      distances.ganttHeight
-        ? Math.min(distances.ganttHeight, ganttFullHeight)
-        : ganttFullHeight,
-    [distances, ganttFullHeight]
-  );
+  const ganttHeight = useMemo(() => {
+    // If explicit ganttHeight is provided in theme, use it with limits
+    if (distances.ganttHeight) {
+      return Math.min(distances.ganttHeight, ganttFullHeight);
+    }
+
+    // If container height is available, use it (minus header height and some padding)
+    if (containerHeight) {
+      const availableHeight = containerHeight - distances.headerHeight;
+      return Math.min(availableHeight, ganttFullHeight);
+    }
+
+    // Fallback to full height
+    return ganttFullHeight;
+  }, [
+    distances.ganttHeight,
+    distances.headerHeight,
+    ganttFullHeight,
+    containerHeight,
+  ]);
 
   const [taskToRowIndexMap, rowIndexToTaskMap, mapGlobalRowIndexToTask] =
     useMemo(
@@ -326,6 +398,7 @@ export const Gantt: React.FC<GanttProps> = props => {
     cutSelectedTasks,
     cutTask,
     resetSelectedTasks,
+    selectTask,
     selectTaskOnMouseDown,
     selectedIdsMirror,
   } = useSelection(
@@ -446,8 +519,108 @@ export const Gantt: React.FC<GanttProps> = props => {
     [mapTaskToCoordinates, setScrollXProgrammatically]
   );
 
+  // scrollToTaskId prop: scroll both X and Y to reveal and select the task
+  const prevScrollToTaskIdRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!scrollToTaskId || scrollToTaskId === prevScrollToTaskIdRef.current) {
+      return;
+    }
+    prevScrollToTaskIdRef.current = scrollToTaskId;
+
+    // Find the task across all comparison levels
+    for (const [comparisonLevel, levelMap] of tasksMap) {
+      const task = levelMap.get(scrollToTaskId);
+      if (!task || task.type === "empty") {
+        continue;
+      }
+
+      // Scroll horizontally to the task
+      const { x1 } = getTaskCoordinatesDefault(task, mapTaskToCoordinates);
+      setScrollXProgrammatically(Math.max(0, x1 - 100));
+
+      // Scroll vertically to the task row
+      const rowIndexMap = taskToRowIndexMap.get(comparisonLevel);
+      if (rowIndexMap) {
+        const rowIndex = rowIndexMap.get(scrollToTaskId);
+        if (typeof rowIndex === "number") {
+          const targetScrollY =
+            rowIndex * fullRowHeight - ganttHeight / 2 + fullRowHeight / 2;
+          setScrollYProgrammatically(
+            Math.max(0, Math.min(targetScrollY, ganttFullHeight - ganttHeight))
+          );
+        }
+      }
+
+      // Select the task
+      selectTask(scrollToTaskId);
+      break;
+    }
+  }, [
+    scrollToTaskId,
+    tasksMap,
+    mapTaskToCoordinates,
+    taskToRowIndexMap,
+    fullRowHeight,
+    ganttHeight,
+    ganttFullHeight,
+    setScrollXProgrammatically,
+    setScrollYProgrammatically,
+    selectTask,
+  ]);
+
+  // openDrawerTaskId prop: programmatically open the drawer for a given task id
+  const prevOpenDrawerTaskIdRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!enableDrawer || !openDrawerTaskId) return;
+    if (openDrawerTaskId === prevOpenDrawerTaskIdRef.current) return;
+    prevOpenDrawerTaskIdRef.current = openDrawerTaskId;
+
+    for (const [, levelMap] of tasksMap) {
+      const task = levelMap.get(openDrawerTaskId);
+      if (!task || task.type === "empty") continue;
+      setActiveArrowKey(null);
+      setActiveTaskId(openDrawerTaskId);
+      setDrawerData({ type: "task", task: task as Task });
+      selectTask(openDrawerTaskId);
+      break;
+    }
+  }, [enableDrawer, openDrawerTaskId, tasksMap, selectTask]);
+
   const { contextMenu, handleCloseContextMenu, handleOpenContextMenu } =
     useContextMenu(wrapperRef, scrollToTask);
+
+  const [ganttContextMenu, setGanttContextMenu] = useState<ContextMenuType>({
+    task: null,
+    x: 0,
+    y: 0,
+  });
+
+  const handleOpenGanttContextMenu = useCallback(
+    (task: RenderTask | null, clientX: number, clientY: number) => {
+      const wrapperNode = wrapperRef.current;
+
+      if (!wrapperNode) {
+        return;
+      }
+
+      const { top, left } = wrapperNode.getBoundingClientRect();
+
+      setGanttContextMenu({
+        task: task || ({ id: "__gantt_area__", type: "empty" } as RenderTask), // Use a dummy task for gantt area
+        x: clientX - left,
+        y: clientY - top,
+      });
+    },
+    [wrapperRef]
+  );
+
+  const handleCloseGanttContextMenu = useCallback(() => {
+    setGanttContextMenu({
+      task: null,
+      x: 0,
+      y: 0,
+    });
+  }, []);
 
   const [dependencyMap, dependentMap, dependencyMarginsMap] = useMemo(
     () =>
@@ -966,7 +1139,7 @@ export const Gantt: React.FC<GanttProps> = props => {
     setFloatingRef,
     getFloatingProps,
     onChangeTooltipTask,
-  } = useTaskTooltip(changeInProgress);
+  } = useTaskTooltip(changeInProgress, verticalGanttContainerRef);
 
   const handleDeleteTasks = useCallback(
     (tasksForDelete: readonly RenderTask[]) => {
@@ -1081,7 +1254,13 @@ export const Gantt: React.FC<GanttProps> = props => {
         },
       });
     },
-    [getMetadata, handleCommitInternal, mapTaskToGlobalIndex, onChangeTooltipTask, prepareSuggestions]
+    [
+      getMetadata,
+      handleCommitInternal,
+      mapTaskToGlobalIndex,
+      onChangeTooltipTask,
+      prepareSuggestions,
+    ]
   );
 
   const handleMoveTaskBefore = useCallback(
@@ -1339,6 +1518,204 @@ export const Gantt: React.FC<GanttProps> = props => {
     [mapTaskToGlobalIndex, taskBar, handleCommitInternal, sortedTasks]
   );
 
+  const onArrowClick = useCallback(
+    (taskFrom: Task, taskTo: Task) => {
+      if (enableDrawer) {
+        setActiveArrowKey(`${taskFrom.id}|${taskTo.id}`);
+        setActiveTaskId(null);
+        setDrawerData({ type: "arrow", taskFrom, taskTo });
+      }
+      if (taskBar.onArrowClick) {
+        taskBar.onArrowClick(taskFrom, taskTo);
+      }
+    },
+    [enableDrawer, taskBar]
+  );
+
+  const handleTaskClick = useCallback(
+    (task: Task, _event: React.MouseEvent<SVGElement>) => {
+      if (enableDrawer && drawerData) {
+        // Drawer is open — mousedown already force-selected.
+        // Now update the drawer to show this task and fire user callback.
+        selectTask(task.id);
+        setActiveArrowKey(null);
+        setActiveTaskId(task.id);
+        setDrawerData({ type: "task", task });
+        if (taskBar.onClick) {
+          taskBar.onClick(task as RenderTask);
+        }
+        return;
+      }
+      // Drawer not open: always select + set active state from click,
+      // matching the task list row pattern where both happen atomically.
+      // mousedown's toggle is overridden here to guarantee selection.
+      selectTask(task.id);
+      setActiveArrowKey(null);
+      setActiveTaskId(task.id);
+      if (taskBar.onClick) {
+        taskBar.onClick(task as RenderTask);
+      }
+    },
+    [enableDrawer, drawerData, selectTask, taskBar]
+  );
+
+  const handleTaskDoubleClick = useCallback(
+    (task: Task) => {
+      selectTask(task.id);
+
+      if (enableDrawer) {
+        setActiveArrowKey(null);
+        setActiveTaskId(task.id);
+        setDrawerData({ type: "task", task });
+      }
+      if (taskBar.onDoubleClick) {
+        taskBar.onDoubleClick(task);
+      }
+    },
+    [enableDrawer, selectTask, taskBar]
+  );
+
+  const handleTaskRowClick = useCallback(
+    (task: RenderTask) => {
+      if (task.type !== "empty") {
+        setActiveArrowKey(null);
+        setActiveTaskId(task.id);
+
+        // If drawer is already open with a task, switch to the clicked task
+        if (enableDrawer && drawerData?.type === "task") {
+          setDrawerData({ type: "task", task: task as Task });
+        }
+      }
+      if (taskList.onClickTaskRow) {
+        taskList.onClickTaskRow(task);
+      }
+    },
+    [enableDrawer, drawerData, taskList]
+  );
+
+  const handleTaskRowDoubleClick = useCallback(
+    (task: RenderTask) => {
+      // If the drawer is already open, ignore double-clicks entirely.
+      // Single click already handles switching tasks when drawer is open.
+      if (enableDrawer && drawerData) {
+        return;
+      }
+
+      if (task.type !== "empty") {
+        selectTask(task.id);
+      }
+      if (enableDrawer && task.type !== "empty") {
+        setActiveArrowKey(null);
+        setActiveTaskId(task.id);
+        setDrawerData({ type: "task", task: task as Task });
+      }
+      if (taskList.onDoubleClickTaskRow) {
+        taskList.onDoubleClickTaskRow(task);
+      }
+    },
+    [enableDrawer, drawerData, taskList, selectTask]
+  );
+
+  const handleDrawerClose = useCallback(() => {
+    setDrawerData(null);
+    setActiveArrowKey(null);
+    setActiveTaskId(null);
+  }, []);
+
+  // Close drawer when no tasks are selected, or switch to the newly selected task
+  useEffect(() => {
+    if (!drawerData || drawerData.type !== "task") return;
+
+    const currentTaskId = drawerData.task.id;
+    // Current drawer task is still selected — nothing to do
+    if (selectedIdsMirror[currentTaskId]) return;
+
+    const selectedIds = Object.keys(selectedIdsMirror);
+
+    // No tasks selected at all — close drawer
+    if (selectedIds.length === 0) {
+      setDrawerData(null);
+      setActiveArrowKey(null);
+      setActiveTaskId(null);
+      return;
+    }
+
+    // Another task is now selected — switch drawer to show it
+    const newTaskId = selectedIds[0];
+    for (const [, levelMap] of tasksMap) {
+      const task = levelMap.get(newTaskId);
+      if (task && task.type !== "empty") {
+        setActiveTaskId(newTaskId);
+        setDrawerData({ type: "task", task });
+        return;
+      }
+    }
+
+    // Could not find the task — close drawer
+    setDrawerData(null);
+    setActiveArrowKey(null);
+    setActiveTaskId(null);
+  }, [drawerData, selectedIdsMirror, tasksMap]);
+
+  // Clear active arrow/task highlight when nothing is selected (no drawer needed)
+  useEffect(() => {
+    const selectedIds = Object.keys(selectedIdsMirror);
+    if (selectedIds.length === 0) {
+      setActiveArrowKey(null);
+      setActiveTaskId(null);
+    }
+  }, [selectedIdsMirror]);
+
+  const handleGoToTask = useCallback(
+    (taskId: string) => {
+      // Scroll to and select the task
+      for (const [comparisonLevel, levelMap] of tasksMap) {
+        const task = levelMap.get(taskId);
+        if (!task || task.type === "empty") continue;
+
+        const { x1 } = getTaskCoordinatesDefault(task, mapTaskToCoordinates);
+        setScrollXProgrammatically(Math.max(0, x1 - 100));
+
+        const rowIndexMap = taskToRowIndexMap.get(comparisonLevel);
+        if (rowIndexMap) {
+          const rowIndex = rowIndexMap.get(taskId);
+          if (typeof rowIndex === "number") {
+            const targetScrollY =
+              rowIndex * fullRowHeight - ganttHeight / 2 + fullRowHeight / 2;
+            setScrollYProgrammatically(
+              Math.max(
+                0,
+                Math.min(targetScrollY, ganttFullHeight - ganttHeight)
+              )
+            );
+          }
+        }
+
+        selectTask(taskId);
+        if (onSelectTaskIds) {
+          onSelectTaskIds([taskId]);
+        }
+        break;
+      }
+
+      // Close drawer after navigating
+      handleDrawerClose();
+    },
+    [
+      tasksMap,
+      mapTaskToCoordinates,
+      taskToRowIndexMap,
+      fullRowHeight,
+      ganttHeight,
+      ganttFullHeight,
+      setScrollXProgrammatically,
+      setScrollYProgrammatically,
+      selectTask,
+      onSelectTaskIds,
+      handleDrawerClose,
+    ]
+  );
+
   const handleAction = useHandleAction({
     checkTaskIdExists,
     childTasksMap,
@@ -1401,6 +1778,51 @@ export const Gantt: React.FC<GanttProps> = props => {
       createDeleteOption(locale),
     ];
   }, [taskList.contextMenuOptions, locale]);
+
+  // When a row is right-clicked we first notify the consumer (if provided)
+  // with the task id, then open the internal context menu.
+  const handleOpenContextMenuForRow = useCallback(
+    (task: RenderTask, clientX: number, clientY: number) => {
+      try {
+        if (onRowContextMenu && task) {
+          // Pass the full task object to the consumer
+          onRowContextMenu(task);
+        }
+      } catch (err) {
+        // Prevent consumer errors from breaking internal flow
+        // eslint-disable-next-line no-console
+        console.error(err);
+      }
+
+      // Select the task when right-clicking to open context menu from task list
+      // Only select if there are context menu options available and task is not already selected
+      if (
+        task &&
+        task.type !== "empty" &&
+        contextMenuOptions.length > 0 &&
+        !selectedIdsMirror[task.id]
+      ) {
+        selectTask(task.id);
+      }
+
+      handleOpenContextMenu(task, clientX, clientY, contextMenuOptions);
+    },
+    [
+      onRowContextMenu,
+      handleOpenContextMenu,
+      selectTask,
+      contextMenuOptions,
+      selectedIdsMirror,
+    ]
+  );
+
+  const ganttContextMenuOptions = useMemo<ContextMenuOptionType[]>(() => {
+    if (taskBar.taskGanttContextMenuOption) {
+      return taskBar.taskGanttContextMenuOption;
+    }
+
+    return [createPasteOption(locale)];
+  }, [taskBar.taskGanttContextMenuOption, locale]);
 
   /**
    * Prevent crash after task delete
@@ -1466,6 +1888,13 @@ export const Gantt: React.FC<GanttProps> = props => {
       rtl,
       startDate,
       viewMode,
+      showTodayLine,
+      showDataDateLine,
+      dataDate,
+      todayColor,
+      dataDateColor,
+      todayLabel,
+      dataDateLabel,
     }),
     [
       additionalLeftSpace,
@@ -1475,6 +1904,13 @@ export const Gantt: React.FC<GanttProps> = props => {
       rtl,
       startDate,
       viewMode,
+      showTodayLine,
+      showDataDateLine,
+      dataDate,
+      todayColor,
+      dataDateColor,
+      todayLabel,
+      dataDateLabel,
     ]
   );
 
@@ -1493,12 +1929,44 @@ export const Gantt: React.FC<GanttProps> = props => {
       startColumnIndex,
       language,
     }),
-    [additionalLeftSpace, dateSetup, distances, endColumnIndex, fullSvgWidth, getDate, isUnknownDates, taskBar.renderBottomHeader, taskBar.renderTopHeader, rtl, startColumnIndex, language]
+    [
+      additionalLeftSpace,
+      dateSetup,
+      distances,
+      endColumnIndex,
+      fullSvgWidth,
+      getDate,
+      isUnknownDates,
+      taskBar.renderBottomHeader,
+      taskBar.renderTopHeader,
+      rtl,
+      startColumnIndex,
+      language,
+    ]
+  );
+
+  // When the drawer is open, force-select on mousedown (no toggle) to prevent
+  // the double-click deselection bug. The click/dblclick handlers will update
+  // the drawer data since they have the full task object.
+  const drawerAwareSelectOnMouseDown = useCallback(
+    (taskId: string, event: React.MouseEvent) => {
+      if (enableDrawer && drawerData) {
+        // Force-select (never toggle) so double-click can't deselect
+        selectTask(taskId);
+        return;
+      }
+      selectTaskOnMouseDown(taskId, event);
+    },
+    [enableDrawer, drawerData, selectTask, selectTaskOnMouseDown]
   );
 
   const renderTaskBarProps: TaskGanttContentProps = useMemo(
     () => ({
       ...taskBar,
+      onClick: handleTaskClick,
+      onDoubleClick: enableDrawer
+        ? handleTaskDoubleClick
+        : taskBar.onDoubleClick,
       taskBarMovingAction: task =>
         task.id === changeInProgress?.changedTask?.id
           ? changeInProgress.action
@@ -1525,9 +1993,12 @@ export const Gantt: React.FC<GanttProps> = props => {
       onTooltipTask: onChangeTooltipTask,
       mapGlobalRowIndexToTask,
       onArrowDoubleClick,
+      onArrowClick: enableDrawer ? onArrowClick : taskBar.onArrowClick,
+      activeArrowKey,
+      activeTaskId,
       renderedRowIndexes,
       rtl,
-      selectTaskOnMouseDown,
+      selectTaskOnMouseDown: drawerAwareSelectOnMouseDown,
       selectedIdsMirror,
       startColumnIndex,
       taskHalfHeight,
@@ -1535,6 +2006,9 @@ export const Gantt: React.FC<GanttProps> = props => {
       taskYOffset,
       visibleTasksMirror,
       viewMode,
+      showProgress,
+      hideProjectProgress,
+      progressColor,
     }),
     [
       viewMode,
@@ -1560,9 +2034,15 @@ export const Gantt: React.FC<GanttProps> = props => {
       onChangeTooltipTask,
       mapGlobalRowIndexToTask,
       onArrowDoubleClick,
+      onArrowClick,
+      activeArrowKey,
+      activeTaskId,
+      enableDrawer,
+      handleTaskClick,
+      handleTaskDoubleClick,
       renderedRowIndexes,
       rtl,
-      selectTaskOnMouseDown,
+      drawerAwareSelectOnMouseDown,
       selectedIdsMirror,
       startColumnIndex,
       taskHalfHeight,
@@ -1572,6 +2052,9 @@ export const Gantt: React.FC<GanttProps> = props => {
       changeInProgress?.changedTask?.id,
       changeInProgress?.action,
       handleDeleteTasks,
+      showProgress,
+      hideProjectProgress,
+      progressColor,
     ]
   );
 
@@ -1594,8 +2077,10 @@ export const Gantt: React.FC<GanttProps> = props => {
       handleMoveTaskBefore,
       handleMoveTaskAfter,
       handleMoveTasksInside,
-      handleOpenContextMenu,
+      handleOpenContextMenu: handleOpenContextMenuForRow,
       mapTaskToNestedIndex,
+      onClick: handleTaskRowClick,
+      onDoubleClick: handleTaskRowDoubleClick,
       onExpanderClick,
       scrollToBottomStep,
       scrollToTopStep,
@@ -1624,7 +2109,9 @@ export const Gantt: React.FC<GanttProps> = props => {
       handleMoveTaskAfter,
       handleMoveTaskBefore,
       handleMoveTasksInside,
-      handleOpenContextMenu,
+      handleOpenContextMenuForRow,
+      handleTaskRowClick,
+      handleTaskRowDoubleClick,
       mapTaskToNestedIndex,
       onExpanderClick,
       scrollToBottomStep,
@@ -1652,7 +2139,10 @@ export const Gantt: React.FC<GanttProps> = props => {
           >
             {/* {task-list-table-columns.length > 0 && <TaskList {...tableProps} />} */}
             {(!columnsProp || columnsProp.length > 0) && (
-              <TaskList {...renderTaskListProps} />
+              <TaskList
+                {...renderTaskListProps}
+                taskListHorizontalScrollRef={taskListHorizontalScrollRef}
+              />
             )}
 
             <TaskGantt
@@ -1669,6 +2159,9 @@ export const Gantt: React.FC<GanttProps> = props => {
               verticalScrollbarRef={verticalScrollbarRef}
               onVerticalScrollbarScrollX={onVerticalScrollbarScrollX}
               verticalGanttContainerRef={verticalGanttContainerRef}
+              onOpenGanttContextMenu={(clientX: number, clientY: number) => {
+                handleOpenGanttContextMenu(null, clientX, clientY);
+              }}
             />
 
             {tooltipTaskFromMap && (
@@ -1692,19 +2185,45 @@ export const Gantt: React.FC<GanttProps> = props => {
               rtl={rtl}
               verticalScrollbarRef={verticalScrollbarRef}
             />
-            {taskList.enableTableListContextMenu && !waitCommitTasks && (
+            {taskList.enableTableListContextMenu &&
+              !waitCommitTasks &&
+              contextMenuOptions.length > 0 && (
+                <ContextMenu
+                  checkHasCopyTasks={checkHasCopyTasks}
+                  checkHasCutTasks={checkHasCutTasks}
+                  contextMenu={contextMenu}
+                  distances={distances}
+                  handleAction={handleAction}
+                  handleCloseContextMenu={handleCloseContextMenu}
+                  options={contextMenuOptions}
+                  boundaryElement={taskListHorizontalScrollRef}
+                />
+              )}
+
+            {ganttContextMenu.task && !waitCommitTasks && (
               <ContextMenu
                 checkHasCopyTasks={checkHasCopyTasks}
                 checkHasCutTasks={checkHasCutTasks}
-                contextMenu={contextMenu}
+                contextMenu={ganttContextMenu}
                 distances={distances}
                 handleAction={handleAction}
-                handleCloseContextMenu={handleCloseContextMenu}
-                options={contextMenuOptions}
+                handleCloseContextMenu={handleCloseGanttContextMenu}
+                options={ganttContextMenuOptions}
+                boundaryElement={verticalGanttContainerRef}
               />
             )}
 
             <GanttLoader loading={waitCommitTasks} />
+
+            {enableDrawer && (
+              <GanttDrawer
+                data={drawerData}
+                width={drawerWidth}
+                onClose={handleDrawerClose}
+                onGoToTask={handleGoToTask}
+                renderContent={renderDrawerContent}
+              />
+            )}
           </div>
         </GanttLocaleProvider>
       )}

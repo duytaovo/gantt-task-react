@@ -7,6 +7,7 @@
   background-color: #fff;
   cursor: pointer;
   font-size: 16px;
+  width: 100%;
   min-width: 120px;
   border: none;
   padding-block: unset;
@@ -23,6 +24,18 @@
 
 .menuOption:hover {
   background-color: #eeeeee;
+}
+
+.menuOption[aria-disabled="true"],
+.menuOption:disabled {
+  opacity: 0.6;
+  cursor: default;
+  background-color: transparent;
+}
+
+.menuOption[aria-disabled="true"]:hover,
+.menuOption:disabled:hover {
+  background-color: transparent;
 }
 
 .icon {
